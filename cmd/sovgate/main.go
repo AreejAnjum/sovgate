@@ -21,6 +21,7 @@ import (
 	"github.com/AreejAnjum/sovgate/internal/metrics"
 	"github.com/AreejAnjum/sovgate/internal/ratelimit"
 	"github.com/AreejAnjum/sovgate/internal/store"
+	"github.com/AreejAnjum/sovgate/internal/tracing"
 	"github.com/AreejAnjum/sovgate/internal/upstream"
 )
 
@@ -60,6 +61,15 @@ func run(configPath string) error {
 	}
 	defer closeLimiter()
 
+	tracingOn, shutdownTracing, err := tracing.Setup(ctx, "sovgate", version)
+	if err != nil {
+		return fmt.Errorf("tracing: %w", err)
+	}
+	defer func() { _ = shutdownTracing(context.WithoutCancel(ctx)) }()
+	if tracingOn {
+		log.Info("sending traces over OTLP")
+	}
+
 	obs := metrics.New()
 	router := buildRouter(cfg, obs, log)
 	authn := auth.NewAuthenticator(st, cfg.AuthCacheTTL.Duration)
@@ -72,7 +82,7 @@ func run(configPath string) error {
 
 	public := &http.Server{
 		Addr:              cfg.ListenAddr,
-		Handler:           tracing(gw.Handler()),
+		Handler:           tracing.Handler(gw.Handler(), "sovgate"),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		// No WriteTimeout: streamed completions can legitimately run for minutes.
@@ -125,7 +135,9 @@ func buildRouter(cfg *config.Config, obs *metrics.Prometheus, log *slog.Logger) 
 			obs.BreakerState(name, s)
 		})
 		obs.InitBackend(name)
-		backends[b.Name] = upstream.NewBackend(b.Name, b.BaseURL, b.APIKey, b.HeaderTimeout.Duration, breaker)
+		be := upstream.NewBackend(b.Name, b.BaseURL, b.APIKey, b.HeaderTimeout.Duration, breaker)
+		be.Client.Transport = tracing.Transport(be.Client.Transport)
+		backends[b.Name] = be
 	}
 	r := upstream.NewRouter()
 	r.OnAttempt = obs.UpstreamAttempt

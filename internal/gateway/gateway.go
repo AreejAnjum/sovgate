@@ -24,6 +24,9 @@ import (
 	"strings"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/AreejAnjum/sovgate/internal/auth"
 	"github.com/AreejAnjum/sovgate/internal/openai"
 	"github.com/AreejAnjum/sovgate/internal/ratelimit"
@@ -97,10 +100,14 @@ type request struct {
 	completion int64
 	estimated  bool
 	redactions map[redact.Kind]int
+	traceID    string
 }
 
 func (g *Gateway) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	rq := &request{id: RequestID(r.Context()), started: g.now()}
+	if sc := trace.SpanContextFromContext(r.Context()); sc.HasTraceID() {
+		rq.traceID = sc.TraceID().String()
+	}
 
 	p, err := g.auth.Authenticate(r.Context(), auth.FromHeader(r.Header.Get("Authorization"), r.Header.Get("api-key")))
 	if err != nil {
@@ -115,6 +122,8 @@ func (g *Gateway) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 	rq.principal = p
 	team := p.Team
+	span := trace.SpanFromContext(r.Context())
+	span.SetAttributes(attribute.String("sovgate.team", team.Name), attribute.String("sovgate.key_id", p.Key.ID))
 
 	rpm := team.RequestsPerMinute
 	if rpm == 0 {
@@ -155,6 +164,7 @@ func (g *Gateway) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rq.model, rq.stream = req.Model, req.Stream
+	span.SetAttributes(attribute.String("sovgate.model", req.Model), attribute.Bool("sovgate.stream", req.Stream))
 
 	if !g.router.Has(req.Model) {
 		g.obs.Rejected(team.Name, "unknown_model")
@@ -221,6 +231,7 @@ func (g *Gateway) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rq.backend = res.Backend
+	span.SetAttributes(attribute.String("sovgate.backend", res.Backend), attribute.Int("sovgate.attempts", res.Attempts))
 	defer func() { _ = res.Response.Body.Close() }()
 
 	w.Header().Set("X-Sovgate-Backend", res.Backend)
@@ -395,6 +406,9 @@ func (g *Gateway) audit(rq *request, status int) {
 	}
 	if len(rq.redactions) > 0 {
 		attrs = append(attrs, "redacted", kindList(rq.redactions))
+	}
+	if rq.traceID != "" {
+		attrs = append(attrs, "trace_id", rq.traceID)
 	}
 	g.log.Info("chat completion", attrs...)
 }
