@@ -157,12 +157,17 @@ func opsHandler(adminHandler http.Handler, st store.Store) http.Handler {
 	return mux
 }
 
-func openStore(_ context.Context, cfg *config.Config, log *slog.Logger) (store.Store, func(), error) {
+func openStore(ctx context.Context, cfg *config.Config, log *slog.Logger) (store.Store, func(), error) {
 	if cfg.DatabaseURL == "" {
 		log.Warn("DATABASE_URL not set, using the in-memory store: teams and keys are lost on restart")
 		return store.NewMemory(), func() {}, nil
 	}
-	return nil, nil, errors.New("PostgreSQL store not built into this binary yet")
+	pg, err := store.OpenPostgres(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return nil, nil, err
+	}
+	log.Info("connected to PostgreSQL, migrations up to date")
+	return pg, pg.Close, nil
 }
 
 func openLimiter(_ context.Context, cfg *config.Config, log *slog.Logger) (ratelimit.Limiter, func(), error) {
