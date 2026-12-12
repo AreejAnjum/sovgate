@@ -18,6 +18,7 @@ import (
 	"github.com/AreejAnjum/sovgate/internal/auth"
 	"github.com/AreejAnjum/sovgate/internal/config"
 	"github.com/AreejAnjum/sovgate/internal/gateway"
+	"github.com/AreejAnjum/sovgate/internal/metrics"
 	"github.com/AreejAnjum/sovgate/internal/ratelimit"
 	"github.com/AreejAnjum/sovgate/internal/store"
 	"github.com/AreejAnjum/sovgate/internal/upstream"
@@ -59,7 +60,7 @@ func run(configPath string) error {
 	}
 	defer closeLimiter()
 
-	obs := newObserver()
+	obs := metrics.New()
 	router := buildRouter(cfg, obs, log)
 	authn := auth.NewAuthenticator(st, cfg.AuthCacheTTL.Duration)
 
@@ -78,7 +79,7 @@ func run(configPath string) error {
 	}
 	ops := &http.Server{
 		Addr:              cfg.OpsAddr,
-		Handler:           opsHandler(adminAPI.Handler(), st),
+		Handler:           opsHandler(adminAPI.Handler(), st, obs.Handler()),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -114,7 +115,7 @@ func run(configPath string) error {
 	return nil
 }
 
-func buildRouter(cfg *config.Config, obs observer, log *slog.Logger) *upstream.Router {
+func buildRouter(cfg *config.Config, obs *metrics.Prometheus, log *slog.Logger) *upstream.Router {
 	backends := map[string]*upstream.Backend{}
 	for _, b := range cfg.Backends {
 		breaker := upstream.NewBreaker(cfg.Breaker.Threshold, cfg.Breaker.Cooldown.Duration)
@@ -123,6 +124,7 @@ func buildRouter(cfg *config.Config, obs observer, log *slog.Logger) *upstream.R
 			log.Warn("circuit breaker changed state", "backend", name, "state", s.String())
 			obs.BreakerState(name, s)
 		})
+		obs.InitBackend(name)
 		backends[b.Name] = upstream.NewBackend(b.Name, b.BaseURL, b.APIKey, b.HeaderTimeout.Duration, breaker)
 	}
 	r := upstream.NewRouter()
@@ -135,7 +137,7 @@ func buildRouter(cfg *config.Config, obs observer, log *slog.Logger) *upstream.R
 	return r
 }
 
-func opsHandler(adminHandler http.Handler, st store.Store) http.Handler {
+func opsHandler(adminHandler http.Handler, st store.Store, metricsHandler http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/admin/", adminHandler)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -153,7 +155,7 @@ func opsHandler(adminHandler http.Handler, st store.Store) http.Handler {
 		}
 		_, _ = w.Write([]byte("ok\n"))
 	})
-	mountMetrics(mux)
+	mux.Handle("GET /metrics", metricsHandler)
 	return mux
 }
 
