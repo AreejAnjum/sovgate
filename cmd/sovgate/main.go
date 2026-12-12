@@ -170,12 +170,17 @@ func openStore(ctx context.Context, cfg *config.Config, log *slog.Logger) (store
 	return pg, pg.Close, nil
 }
 
-func openLimiter(_ context.Context, cfg *config.Config, log *slog.Logger) (ratelimit.Limiter, func(), error) {
+func openLimiter(ctx context.Context, cfg *config.Config, log *slog.Logger) (ratelimit.Limiter, func(), error) {
 	if cfg.RedisURL == "" {
 		log.Info("REDIS_URL not set, rate limits are per replica")
 		return ratelimit.NewMemory(), func() {}, nil
 	}
-	return nil, nil, errors.New("redis limiter not built into this binary yet")
+	r, closeFn, err := ratelimit.OpenRedis(ctx, cfg.RedisURL)
+	if err != nil {
+		return nil, nil, err
+	}
+	log.Info("connected to Redis, rate limits are shared across replicas")
+	return r, closeFn, nil
 }
 
 func newLogger(level string) *slog.Logger {
