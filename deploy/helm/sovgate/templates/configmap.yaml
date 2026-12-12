@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "sovgate.fullname" . }}
+  labels:
+    {{- include "sovgate.labels" . | nindent 4 }}
+data:
+  config.json: |
+    {{- $cfg := merge (dict "listen_addr" ":8080" "ops_addr" ":8081") .Values.config }}
+    {{- $cfg | toPrettyJson | nindent 4 }}

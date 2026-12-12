@@ -1,0 +1,81 @@
+image:
+  repository: ghcr.io/areejanjum/sovgate
+  tag: ""          # defaults to the chart appVersion
+  pullPolicy: IfNotPresent
+
+replicaCount: 2
+
+# Secret with DATABASE_URL, REDIS_URL, SOVGATE_ADMIN_TOKEN and the backend
+# tokens referenced by api_key_env in the config. The OpenTofu module in
+# deploy/terraform/stackit creates it.
+existingSecret: sovgate
+
+logLevel: info
+
+# Rendered into config.json. See config.example.json for every field.
+config:
+  default_rpm: 600
+  default_max_tokens: 1024
+  auth_cache_ttl: 30s
+  shutdown_timeout: 30s
+  breaker:
+    threshold: 5
+    cooldown: 30s
+  backends:
+    - name: stackit
+      base_url: https://api.openai-compat.model-serving.eu01.onstackit.cloud/v1
+      api_key_env: STACKIT_AI_TOKEN
+      header_timeout: 60s
+  models:
+    - name: qwen3-vl
+      routes:
+        - backend: stackit
+          model: Qwen/Qwen3-VL-235B-A22B-Instruct-FP8
+
+service:
+  type: ClusterIP
+  port: 80
+
+ingress:
+  enabled: false
+  className: nginx
+  host: ai.example.internal
+  tls: []
+  annotations:
+    # Streams must not be buffered or cut off by the ingress.
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "600"
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    memory: 512Mi
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 70
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+# Long streams need time to finish when a pod is replaced.
+terminationGracePeriodSeconds: 45
+
+networkPolicy:
+  enabled: true
+  # Namespaces allowed to scrape metrics and call the admin API.
+  opsNamespaces:
+    - monitoring
+
+serviceMonitor:
+  enabled: false
+  interval: 15s
+
+otel:
+  # OTLP/HTTP endpoint of a collector, for example http://otel-collector.monitoring:4318
+  endpoint: ""

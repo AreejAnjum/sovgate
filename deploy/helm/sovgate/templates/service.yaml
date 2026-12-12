@@ -1,0 +1,32 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "sovgate.fullname" . }}
+  labels:
+    {{- include "sovgate.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.service.type }}
+  selector:
+    {{- include "sovgate.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.service.port }}
+      targetPort: http
+---
+# The admin API, health checks and metrics get their own Service so the
+# public one can be exposed without exposing them.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "sovgate.fullname" . }}-ops
+  labels:
+    {{- include "sovgate.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ops
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "sovgate.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: ops
+      port: 8081
+      targetPort: ops

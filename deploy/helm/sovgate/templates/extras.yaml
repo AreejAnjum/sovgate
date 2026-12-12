@@ -1,0 +1,49 @@
+{{- if .Values.ingress.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "sovgate.fullname" . }}
+  labels:
+    {{- include "sovgate.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- with .Values.ingress.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.ingress.host }}
+      http:
+        paths:
+          # Only the OpenAI-compatible API is routed. /admin is not reachable
+          # from outside even if someone points it at the ops port.
+          - path: /v1
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "sovgate.fullname" . }}
+                port:
+                  name: http
+---
+{{- end }}
+{{- if .Values.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "sovgate.fullname" . }}
+  labels:
+    {{- include "sovgate.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "sovgate.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: ops
+  endpoints:
+    - port: ops
+      path: /metrics
+      interval: {{ .Values.serviceMonitor.interval }}
+{{- end }}

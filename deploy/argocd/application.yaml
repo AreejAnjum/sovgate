@@ -1,0 +1,46 @@
+# GitOps deployment: Argo CD keeps the cluster in sync with the chart in this
+# repository. Infrastructure (cluster, databases, the Secret) comes from
+# deploy/terraform/stackit; everything that runs in the cluster comes from here.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: sovgate
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/AreejAnjum/sovgate.git
+    targetRevision: main
+    path: deploy/helm/sovgate
+    helm:
+      valuesObject:
+        replicaCount: 3
+        ingress:
+          enabled: true
+          host: ai.platform.example.de
+          tls:
+            - hosts: [ai.platform.example.de]
+              secretName: sovgate-tls
+        serviceMonitor:
+          enabled: true
+        otel:
+          endpoint: http://otel-collector.monitoring:4318
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: sovgate
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      # The namespace is created by OpenTofu together with the Secret.
+      - CreateNamespace=false
+      - ServerSideApply=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m

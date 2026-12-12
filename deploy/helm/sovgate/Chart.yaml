@@ -1,0 +1,9 @@
+apiVersion: v2
+name: sovgate
+description: OpenAI-compatible gateway with team keys, token budgets, personal data redaction and failover
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/AreejAnjum/sovgate
+sources:
+  - https://github.com/AreejAnjum/sovgate
