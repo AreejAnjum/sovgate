@@ -1,0 +1,352 @@
+openapi: 3.1.0
+info:
+  title: sovgate
+  version: 0.1.0
+  description: |
+    OpenAI-compatible gateway. The public API (port 8080) accepts the same
+    requests as the OpenAI chat completions API, so existing SDKs work by
+    changing the base URL and the key. The admin API (port 8081) manages teams,
+    keys and budgets and is meant to stay inside the cluster.
+
+    Errors from the public API use the OpenAI error envelope:
+    `{"error": {"message": "...", "type": "...", "code": "..."}}`.
+servers:
+  - url: http://localhost:8080
+    description: public API
+  - url: http://localhost:8081
+    description: admin API, health and metrics
+
+tags:
+  - name: public
+  - name: admin
+
+paths:
+  /v1/chat/completions:
+    post:
+      tags: [public]
+      summary: Create a chat completion
+      description: |
+        The body is forwarded to the backend that serves `model`, with these
+        changes: `model` is replaced by the backend's own model name, personal
+        data in message text is replaced by placeholders such as `[EMAIL_1]`
+        if the team's redaction mode is `redact`, and streaming requests get
+        `stream_options.include_usage = true` so usage can be booked.
+      security: [{ teamKey: [] }]
+      parameters:
+        - in: header
+          name: X-Request-ID
+          schema: { type: string, pattern: "^[A-Za-z0-9._-]{1,64}$" }
+          description: Optional. Echoed back and written to the audit log.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChatRequest" }
+      responses:
+        "200":
+          description: Completion, or a server-sent event stream when `stream` is true.
+          headers:
+            X-Request-ID: { schema: { type: string } }
+            X-Sovgate-Backend: { schema: { type: string }, description: Backend that answered. }
+            X-Sovgate-Redactions: { schema: { type: integer }, description: Distinct values replaced. }
+            X-RateLimit-Limit-Requests: { schema: { type: integer } }
+            X-RateLimit-Remaining-Requests: { schema: { type: integer } }
+          content:
+            application/json: {}
+            text/event-stream: {}
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "429":
+          description: |
+            `rate_limit_exceeded` (see `Retry-After`) or `quota_exceeded` when
+            the team's monthly token budget cannot cover the request.
+          headers:
+            Retry-After: { schema: { type: integer } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+
+  /v1/models:
+    get:
+      tags: [public]
+      summary: Models the calling team may use
+      security: [{ teamKey: [] }]
+      responses:
+        "200":
+          description: Model list in the OpenAI format.
+        "401": { $ref: "#/components/responses/Error" }
+
+  /admin/v1/teams:
+    post:
+      tags: [admin]
+      summary: Create a team
+      security: [{ adminToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TeamInput" }
+      responses:
+        "201":
+          description: Created
+          content: { application/json: { schema: { $ref: "#/components/schemas/Team" } } }
+        "400": { $ref: "#/components/responses/AdminError" }
+        "409": { $ref: "#/components/responses/AdminError" }
+    get:
+      tags: [admin]
+      summary: List teams
+      security: [{ adminToken: [] }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Team" } }
+
+  /admin/v1/teams/{id}:
+    parameters: [{ $ref: "#/components/parameters/ID" }]
+    get:
+      tags: [admin]
+      summary: Get a team
+      security: [{ adminToken: [] }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Team" } } } }
+        "404": { $ref: "#/components/responses/AdminError" }
+    patch:
+      tags: [admin]
+      summary: Change limits, redaction mode or allowed models
+      description: Only the given fields change. The name cannot be changed.
+      security: [{ adminToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TeamInput" }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Team" } } } }
+        "400": { $ref: "#/components/responses/AdminError" }
+        "404": { $ref: "#/components/responses/AdminError" }
+
+  /admin/v1/teams/{id}/keys:
+    parameters: [{ $ref: "#/components/parameters/ID" }]
+    post:
+      tags: [admin]
+      summary: Issue an API key
+      description: The plaintext key is in the response once and is never stored.
+      security: [{ adminToken: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Key"
+                  - type: object
+                    properties:
+                      key: { type: string, example: "sg_3f9a1c0b7e21_..." }
+        "404": { $ref: "#/components/responses/AdminError" }
+    get:
+      tags: [admin]
+      summary: List a team's keys (without secrets)
+      security: [{ adminToken: [] }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Key" } }
+
+  /admin/v1/keys/{id}:
+    parameters: [{ $ref: "#/components/parameters/ID" }]
+    delete:
+      tags: [admin]
+      summary: Revoke a key
+      description: |
+        Takes effect immediately on the replica that handled the call and
+        within `auth_cache_ttl` (default 30s) on the others.
+      security: [{ adminToken: [] }]
+      responses:
+        "204": { description: Revoked }
+        "404": { $ref: "#/components/responses/AdminError" }
+
+  /admin/v1/teams/{id}/usage:
+    parameters: [{ $ref: "#/components/parameters/ID" }]
+    get:
+      tags: [admin]
+      summary: Token usage for a month
+      security: [{ adminToken: [] }]
+      parameters:
+        - in: query
+          name: period
+          schema: { type: string, example: "2026-12" }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Summary" } } } }
+        "400": { $ref: "#/components/responses/AdminError" }
+        "404": { $ref: "#/components/responses/AdminError" }
+
+  /admin/v1/backends:
+    get:
+      tags: [admin]
+      summary: Backends and their circuit breaker state
+      security: [{ adminToken: [] }]
+      responses:
+        "200": { description: OK }
+
+  /healthz:
+    get:
+      tags: [admin]
+      summary: Liveness
+      responses: { "200": { description: Process is up } }
+  /readyz:
+    get:
+      tags: [admin]
+      summary: Readiness, checks the store
+      responses:
+        "200": { description: Ready }
+        "503": { description: Store unavailable }
+  /metrics:
+    get:
+      tags: [admin]
+      summary: Prometheus metrics
+      responses: { "200": { description: Metrics in the text format } }
+
+components:
+  securitySchemes:
+    teamKey:
+      type: http
+      scheme: bearer
+      description: Team API key `sg_<id>_<secret>`. The `api-key` header is accepted too.
+    adminToken:
+      type: http
+      scheme: bearer
+
+  parameters:
+    ID:
+      in: path
+      name: id
+      required: true
+      schema: { type: string }
+
+  responses:
+    Error:
+      description: Error in the OpenAI format
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    AdminError:
+      description: Admin API error
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error: { type: string }
+
+  schemas:
+    ChatRequest:
+      type: object
+      required: [model, messages]
+      additionalProperties: true
+      properties:
+        model: { type: string, example: assistant }
+        stream: { type: boolean }
+        max_tokens: { type: integer, minimum: 0 }
+        max_completion_tokens: { type: integer, minimum: 0 }
+        messages:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [role]
+            additionalProperties: true
+            properties:
+              role: { type: string }
+              content:
+                oneOf:
+                  - type: string
+                  - type: array
+                    items: { type: object }
+
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            message: { type: string }
+            type: { type: string }
+            code:
+              type: string
+              enum:
+                - invalid_api_key
+                - rate_limit_exceeded
+                - quota_exceeded
+                - model_not_found
+                - model_not_allowed
+                - pii_detected
+                - invalid_request
+                - body_too_large
+                - upstream_unavailable
+                - store_unavailable
+
+    TeamInput:
+      type: object
+      additionalProperties: false
+      properties:
+        name: { type: string, pattern: "^[a-z0-9][a-z0-9-]{1,62}$" }
+        monthly_token_limit: { type: integer, minimum: 0, description: 0 means unlimited }
+        requests_per_minute: { type: integer, minimum: 0, description: 0 means the gateway default }
+        redaction_mode: { type: string, enum: [off, redact, block], default: redact }
+        allowed_models: { type: array, items: { type: string }, description: Empty means all }
+
+    Team:
+      allOf:
+        - $ref: "#/components/schemas/TeamInput"
+        - type: object
+          properties:
+            id: { type: string }
+            created_at: { type: string, format: date-time }
+
+    Key:
+      type: object
+      properties:
+        id: { type: string }
+        team_id: { type: string }
+        name: { type: string }
+        created_at: { type: string, format: date-time }
+        revoked_at: { type: string, format: date-time }
+
+    Summary:
+      type: object
+      properties:
+        team_id: { type: string }
+        period: { type: string }
+        monthly_token_limit: { type: integer }
+        used_tokens: { type: integer }
+        reserved_tokens: { type: integer }
+        by_model:
+          type: object
+          additionalProperties:
+            type: object
+            properties:
+              requests: { type: integer }
+              prompt_tokens: { type: integer }
+              completion_tokens: { type: integer }
