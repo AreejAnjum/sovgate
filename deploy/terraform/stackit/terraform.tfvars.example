@@ -1,0 +1,7 @@
+project_id               = "00000000-0000-0000-0000-000000000000"
+service_account_key_path = "~/.stackit/sa-key.json"
+
+# Optional
+# node_machine_type = "c1.3"
+# node_count        = { min = 3, max = 6 }
+# allowed_cidrs     = ["198.51.100.0/24"]
