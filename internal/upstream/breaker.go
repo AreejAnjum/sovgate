@@ -57,6 +57,14 @@ func NewBreaker(threshold int, cooldown time.Duration) *Breaker {
 	return &Breaker{Threshold: threshold, Cooldown: cooldown, now: time.Now}
 }
 
+// OnChange registers fn to be called on every state change. fn runs while the
+// breaker is locked and must not call back into it.
+func (b *Breaker) OnChange(fn func(State)) {
+	b.mu.Lock()
+	b.onChange = fn
+	b.mu.Unlock()
+}
+
 // Allow reports whether a request may go to the backend now. When it returns
 // true for a half-open breaker the caller owns the trial and must report the
 // result with Success or Failure.

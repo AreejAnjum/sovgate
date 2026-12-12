@@ -1,0 +1,42 @@
+{
+  "listen_addr": ":8080",
+  "ops_addr": ":8081",
+  "default_rpm": 600,
+  "default_max_tokens": 1024,
+  "auth_cache_ttl": "30s",
+  "shutdown_timeout": "30s",
+  "breaker": { "threshold": 5, "cooldown": "30s" },
+  "backends": [
+    {
+      "name": "stackit",
+      "base_url": "https://api.openai-compat.model-serving.eu01.onstackit.cloud/v1",
+      "api_key_env": "STACKIT_AI_TOKEN",
+      "header_timeout": "60s"
+    },
+    {
+      "name": "mock-primary",
+      "base_url": "http://localhost:9000/v1",
+      "header_timeout": "10s"
+    },
+    {
+      "name": "mock-fallback",
+      "base_url": "http://localhost:9001/v1",
+      "header_timeout": "10s"
+    }
+  ],
+  "models": [
+    {
+      "name": "qwen3-vl",
+      "routes": [
+        { "backend": "stackit", "model": "Qwen/Qwen3-VL-235B-A22B-Instruct-FP8" }
+      ]
+    },
+    {
+      "name": "assistant",
+      "routes": [
+        { "backend": "mock-primary", "model": "mock-large" },
+        { "backend": "mock-fallback", "model": "mock-small" }
+      ]
+    }
+  ]
+}
