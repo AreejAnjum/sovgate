@@ -79,7 +79,7 @@ func (s *server) setChaos(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) models(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	fmt.Fprintf(w, `{"object":"list","data":[{"id":"mock-model","object":"model","owned_by":%q}]}`, s.name)
+	_, _ = fmt.Fprintf(w, `{"object":"list","data":[{"id":"mock-model","object":"model","owned_by":%q}]}`, s.name)
 }
 
 func (s *server) chat(w http.ResponseWriter, r *http.Request) {
@@ -112,7 +112,7 @@ func (s *server) chat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if c.FailRate > 0 && rand.Float64() < c.FailRate {
+	if c.FailRate > 0 && rand.Float64() < c.FailRate { //nolint:gosec // fault injection, not security
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_, _ = w.Write([]byte(`{"error":{"message":"injected failure","type":"server_error"}}`))
@@ -168,9 +168,9 @@ func (s *server) chat(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.StreamOptions.IncludeUsage {
 		chunk, _ := json.Marshal(map[string]any{"id": "chatcmpl-mock", "object": "chat.completion.chunk", "choices": []any{}, "usage": usage})
-		fmt.Fprintf(w, "data: %s\n\n", chunk)
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", chunk)
 	}
-	fmt.Fprint(w, "data: [DONE]\n\n")
+	_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
 }
 
 func envOr(key, def string) string {

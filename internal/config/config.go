@@ -83,7 +83,7 @@ type Config struct {
 // Load reads the file at path, applies defaults, reads the environment and
 // validates the result. getenv is os.Getenv outside tests.
 func Load(path string, getenv func(string) string) (*Config, error) {
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(path) //nolint:gosec // the operator chooses the config path
 	if err != nil {
 		return nil, fmt.Errorf("read config: %w", err)
 	}

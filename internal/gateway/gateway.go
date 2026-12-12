@@ -221,7 +221,7 @@ func (g *Gateway) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rq.backend = res.Backend
-	defer res.Response.Body.Close()
+	defer func() { _ = res.Response.Body.Close() }()
 
 	w.Header().Set("X-Sovgate-Backend", res.Backend)
 	if res.Response.StatusCode >= 300 {

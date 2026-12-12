@@ -130,7 +130,7 @@ func (r *Router) Do(ctx context.Context, model, path string, body func(upstreamM
 		}
 
 		start := time.Now()
-		resp, err := b.send(ctx, path, payload)
+		resp, err := b.send(ctx, path, payload) //nolint:bodyclose // handed to the caller or drained below
 		took := time.Since(start)
 		status := 0
 		if resp != nil {

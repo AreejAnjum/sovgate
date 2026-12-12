@@ -170,7 +170,7 @@ func openLimiter(_ context.Context, cfg *config.Config, log *slog.Logger) (ratel
 		log.Info("REDIS_URL not set, rate limits are per replica")
 		return ratelimit.NewMemory(), func() {}, nil
 	}
-	return nil, nil, errors.New("Redis limiter not built into this binary yet")
+	return nil, nil, errors.New("redis limiter not built into this binary yet")
 }
 
 func newLogger(level string) *slog.Logger {
