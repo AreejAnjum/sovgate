@@ -1,0 +1,24 @@
+{
+  "default_rpm": 120,
+  "default_max_tokens": 512,
+  "auth_cache_ttl": "10s",
+  "shutdown_timeout": "20s",
+  "breaker": { "threshold": 3, "cooldown": "10s" },
+  "backends": [
+    { "name": "primary", "base_url": "http://mock-primary:9000/v1", "header_timeout": "5s" },
+    { "name": "fallback", "base_url": "http://mock-fallback:9000/v1", "header_timeout": "5s" }
+  ],
+  "models": [
+    {
+      "name": "assistant",
+      "routes": [
+        { "backend": "primary", "model": "llama-3.3-70b" },
+        { "backend": "fallback", "model": "llama-3.1-8b" }
+      ]
+    },
+    {
+      "name": "assistant-small",
+      "routes": [{ "backend": "fallback", "model": "llama-3.1-8b" }]
+    }
+  ]
+}

@@ -23,6 +23,9 @@ import (
 	"github.com/AreejAnjum/sovgate/internal/upstream"
 )
 
+// version is set at build time with -ldflags "-X main.version=...".
+var version = "dev"
+
 func main() {
 	configPath := flag.String("config", envOr("SOVGATE_CONFIG", "config.json"), "path to the JSON config file")
 	flag.Parse()
@@ -39,6 +42,7 @@ func run(configPath string) error {
 		return err
 	}
 	log := newLogger(cfg.LogLevel)
+	log.Info("starting sovgate", "version", version, "models", len(cfg.Models), "backends", len(cfg.Backends))
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

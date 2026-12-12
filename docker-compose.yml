@@ -1,0 +1,79 @@
+# Local stack: gateway, two fake model servers, PostgreSQL, Redis, Prometheus
+# and Grafana. `make up`, then `make demo` to create a team and send requests.
+name: sovgate
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: sovgate
+      POSTGRES_PASSWORD: sovgate
+      POSTGRES_DB: sovgate
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sovgate"]
+      interval: 2s
+      retries: 20
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 20
+
+  mock-primary:
+    build: { context: ., target: mockllm }
+    image: sovgate-mockllm:dev
+    environment:
+      MOCK_NAME: primary
+    ports: ["9000:9000"]
+
+  mock-fallback:
+    image: sovgate-mockllm:dev
+    depends_on: [mock-primary]
+    environment:
+      MOCK_NAME: fallback
+    ports: ["9001:9000"]
+
+  sovgate:
+    build: .
+    image: sovgate:dev
+    command: ["-config", "/etc/sovgate/config.json"]
+    environment:
+      SOVGATE_ADMIN_TOKEN: dev-admin-token-change-me
+      DATABASE_URL: postgres://sovgate:sovgate@postgres:5432/sovgate?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
+      LOG_LEVEL: info
+      OTEL_EXPORTER_OTLP_ENDPOINT: ""
+    volumes:
+      - ./deploy/compose/config.json:/etc/sovgate/config.json:ro
+    ports:
+      - "8080:8080" # public API
+      - "8081:8081" # admin, health, metrics
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      mock-primary: { condition: service_started }
+      mock-fallback: { condition: service_started }
+
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    volumes:
+      - ./deploy/compose/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/compose/alerts.yml:/etc/prometheus/alerts.yml:ro
+    ports: ["9090:9090"]
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    volumes:
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["3000:3000"]
+
+volumes:
+  pgdata:

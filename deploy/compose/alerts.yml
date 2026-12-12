@@ -1,0 +1,41 @@
+groups:
+  - name: sovgate
+    rules:
+      - alert: SovgateBackendCircuitOpen
+        expr: max by (backend) (sovgate_breaker_state) == 1
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Backend {{ $labels.backend }} is failing, traffic goes to fallbacks"
+          runbook: docs/runbook.md#backend-circuit-open
+
+      - alert: SovgateHighErrorRate
+        expr: |
+          sum(rate(sovgate_requests_total{code=~"5.."}[5m]))
+            / sum(rate(sovgate_requests_total[5m])) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "More than 5% of chat requests fail"
+          runbook: docs/runbook.md#high-error-rate
+
+      - alert: SovgateSlowFirstToken
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le, model) (rate(sovgate_time_to_first_byte_seconds_bucket[10m]))) > 5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "p95 time to first token for {{ $labels.model }} is above 5s"
+          runbook: docs/runbook.md#slow-responses
+
+      - alert: SovgateQuotaRejections
+        expr: sum by (team) (increase(sovgate_rejections_total{reason="quota_exceeded"}[15m])) > 0
+        labels:
+          severity: info
+        annotations:
+          summary: "Team {{ $labels.team }} is hitting its monthly token budget"
+          runbook: docs/runbook.md#team-out-of-quota
